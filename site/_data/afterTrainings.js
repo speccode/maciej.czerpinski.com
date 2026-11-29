@@ -33,6 +33,10 @@ const materials = {
     label: "Specyfikacja OpenAPI demo API, do importu w Postmanie (YAML)",
     href: "/materialy/rest-postman/openapi.yaml",
   },
+  "rest-batch": {
+    label: "Skrypt wsadowy bez CSV (darmowe konto): doing → done dla listy ID (JS)",
+    href: "/materialy/rest-postman/batch-doing-to-done.js",
+  },
   "rfc-9110": {
     label: "RFC 9110: HTTP Semantics (metody, statusy, nagłówki)",
     href: "https://www.rfc-editor.org/rfc/rfc9110",
@@ -70,7 +74,7 @@ const trainings = [
   {
     slug: "rest",
     name: "Podstawy REST API i Postman",
-    materials: ["rest-collection", "rest-environment", "rest-csv", "rest-openapi"],
+    materials: ["rest-collection", "rest-environment", "rest-csv", "rest-openapi", "rest-batch"],
     links: ["rfc-9110", "rfc-9457", "fowler-rmm", "zalando-guidelines", "postman-scripts", "newman"],
   },
 ];
