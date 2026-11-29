@@ -23,6 +23,14 @@ eleventyExcludeFromCollections: true
       <li><a href="{{ m.href }}" download>{{ m.label }}</a></li>
       {% endfor %}
     </ul>
+    {% if t.links.length %}
+    <h2>Warto przeczytać</h2>
+    <ul>
+      {% for m in t.links %}
+      <li><a href="{{ m.href }}" target="_blank" rel="noopener">{{ m.label }}<span class="visually-hidden"> {{ L.common.newTabHint }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     <p><a class="btn btn--lg" href="{{ L.afterTraining.linkedinHref }}" target="_blank" rel="noopener">{{ L.afterTraining.linkedinLabel }}<span class="visually-hidden"> {{ L.common.newTabHint }}</span></a></p>
     <p><a class="link-more" href="#" data-email-user="{{ email.user }}" data-email-domain="{{ email.domain }}" data-email-subject="{{ L.afterTraining.feedbackSubject }}">{{ L.afterTraining.feedbackLabel }} <span data-email-text>{{ email.user }} [at] {{ email.domain }}</span></a></p>
   </div>
