@@ -1,0 +1,1160 @@
+openapi: 3.1.0
+info:
+  title: Demo API do szkolenia REST API & Postman
+  version: "1.0.0"
+  description: |
+    API do ćwiczeń live podczas szkolenia REST API & Postman.
+    Cztery poziomy Richardson Maturity Model (v0-v3) na tej samej domenie
+    (Project → Task → Comment, Task N:M Tag), żeby poczuć różnicę między
+    poziomami, nie tylko o niej usłyszeć.
+
+    Każdy uczestnik izolowany nagłówkiem `X-Participant-Key` - pierwszy
+    request z nowym kluczem auto-provisionuje dane demo.
+  contact:
+    name: Maciej Czerpiński
+  license:
+    name: Wewnętrzne narzędzie szkoleniowe - nieprzeznaczone do produkcji
+
+servers:
+  - url: https://rest.speccode.com/api
+    description: Ten sam serwer dla wszystkich wersji API
+
+tags:
+  - name: health
+    description: Health-check (jedyny endpoint bez wymaganego klucza uczestnika)
+  - name: reset
+    description: Reset danych uczestnika (działa niezależnie od wersji)
+  - name: v0
+    description: Level 0 RMM - RPC/POX. Jeden endpoint, zawsze POST, zawsze 200. Celowo zły przykład.
+  - name: v1
+    description: Level 1 RMM - zasoby nazwane, ale czasowniki w URL, wszystko POST.
+  - name: v2
+    description: Level 2 RMM - właściwe czasowniki HTTP, prawdziwe kody statusów, query params.
+  - name: v3
+    description: Level 3 RMM - HATEOAS. Identyczne jak v2, każda odpowiedź ma `_links`.
+  - name: admin
+    description: Panel admina (monitoring live, chroniony osobnym kluczem)
+
+security:
+  - ParticipantKey: []
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: healthCheck
+      summary: Health-check
+      security: []
+      responses:
+        "200":
+          description: Serwer żyje
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /reset:
+    post:
+      tags: [reset]
+      operationId: resetParticipantData
+      summary: Reset danych uczestnika
+      description: >
+        Kasuje wszystkie dane uczestnika (projekty, taski, komentarze, tagi)
+        i seeduje od nowa te same domyślne dane co przy auto-provisioningu.
+        Działa niezależnie od wersji API - jeden reset czyści dane używane
+        przez v0-v3 (te same tabele, różne tylko fasady).
+      responses:
+        "200":
+          description: Reset wykonany
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  # ---------------------------------------------------------------------
+  # v0 - Level 0 RMM (RPC / POX)
+  # ---------------------------------------------------------------------
+  /v0/api:
+    post:
+      tags: [v0]
+      operationId: v0Dispatch
+      summary: Jedyny endpoint v0 - akcja w body, zawsze 200
+      description: |
+        Celowo zły przykład: jeden URL, zawsze POST, zawsze `200 OK` nawet
+        przy błędzie - błąd zwracany jako `{"success": false, "error": "..."}`
+        w treści odpowiedzi. To ma boleć - punkt dydaktyczny.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/V0GetProjectsAction"
+                - $ref: "#/components/schemas/V0GetProjectAction"
+                - $ref: "#/components/schemas/V0CreateProjectAction"
+                - $ref: "#/components/schemas/V0UpdateProjectAction"
+                - $ref: "#/components/schemas/V0DeleteProjectAction"
+            examples:
+              getProjects:
+                value: { action: getProjects }
+              getProject:
+                value: { action: getProject, id: 1 }
+              createProject:
+                value: { action: createProject, name: "Nowy projekt", description: "Opis" }
+              updateProject:
+                value: { action: updateProject, id: 1, name: "Zmieniona nazwa" }
+              deleteProject:
+                value: { action: deleteProject, id: 1 }
+      responses:
+        "200":
+          description: >
+            Zawsze 200, niezależnie od wyniku. Sukces i błąd rozróżniane
+            polem `success` w treści.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/V0Envelope"
+              examples:
+                success:
+                  value: { success: true, data: { id: 1, name: "Redesign strony głównej" } }
+                error:
+                  value: { success: false, error: "Project not found: 999" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  # ---------------------------------------------------------------------
+  # v1 - Level 1 RMM (zasoby w URL, czasowniki, wszystko POST)
+  # ---------------------------------------------------------------------
+  /v1/getProjects:
+    post:
+      tags: [v1]
+      operationId: v1GetProjects
+      summary: Lista projektów uczestnika
+      responses:
+        "200":
+          description: Lista projektów (bez paginacji)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  /v1/getProject:
+    post:
+      tags: [v1]
+      operationId: v1GetProject
+      summary: Pojedynczy projekt po id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: integer }
+      responses:
+        "200":
+          description: >
+            Zawsze 200. Sukces zwraca projekt, brak/cudzy projekt zwraca
+            `{"error": "Project not found: <id>"}`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Project"
+                  - $ref: "#/components/schemas/V1Error"
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  /v1/createProject:
+    post:
+      tags: [v1]
+      operationId: v1CreateProject
+      summary: Tworzy nowy projekt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "200":
+          description: Utworzony projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  /v1/updateProject:
+    post:
+      tags: [v1]
+      operationId: v1UpdateProject
+      summary: Aktualizuje projekt (własny; cudzy → error w body)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [id]
+                  properties:
+                    id: { type: integer }
+                - $ref: "#/components/schemas/ProjectInput"
+      responses:
+        "200":
+          description: Zaktualizowany projekt lub błąd w treści (patrz getProject)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Project"
+                  - $ref: "#/components/schemas/V1Error"
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  /v1/deleteProject:
+    post:
+      tags: [v1]
+      operationId: v1DeleteProject
+      summary: Usuwa projekt (własny; cudzy → error w body)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: integer }
+      responses:
+        "200":
+          description: '`{"success": true}` lub błąd w treści'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      success: { type: boolean, example: true }
+                  - $ref: "#/components/schemas/V1Error"
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+
+  # ---------------------------------------------------------------------
+  # v2 - Level 2 RMM (prawdziwe czasowniki HTTP i statusy)
+  # ---------------------------------------------------------------------
+  /v2/projects:
+    get:
+      tags: [v2]
+      operationId: v2ListProjects
+      summary: Lista projektów (paginacja, sort, expand)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - name: sort
+          in: query
+          description: "Pole sortowania, prefiks `-` dla malejąco"
+          schema: { type: string, example: "-created_at" }
+        - name: expand
+          in: query
+          description: "`tasks` dołącza zagnieżdżone taski"
+          schema: { type: string, enum: [tasks] }
+      responses:
+        "200":
+          description: Strona wyników
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Project" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+    post:
+      tags: [v2]
+      operationId: v2CreateProject
+      summary: Tworzy projekt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "201":
+          description: Utworzony projekt
+          headers:
+            Location:
+              schema: { type: string, example: "/api/v2/projects/1" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v2/projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [v2]
+      operationId: v2GetProject
+      summary: Pojedynczy projekt
+      responses:
+        "200":
+          description: Projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [v2]
+      operationId: v2ReplaceProject
+      summary: Pełna aktualizacja projektu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "200":
+          description: Zaktualizowany projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    patch:
+      tags: [v2]
+      operationId: v2UpdateProject
+      summary: Częściowa aktualizacja projektu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectPatchInput" }
+      responses:
+        "200":
+          description: Zaktualizowany projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [v2]
+      operationId: v2DeleteProject
+      summary: Usuwa projekt
+      responses:
+        "204": { description: "Usunięto, brak treści" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v2/projects/{id}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [v2]
+      operationId: v2ListProjectTasks
+      summary: Taski projektu (filter, sort, expand)
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/TaskStatus" }
+        - name: sort
+          in: query
+          schema: { type: string, example: "-title" }
+        - name: expand
+          in: query
+          description: "Lista po przecinku: `tags`, `comments`"
+          schema: { type: string, example: "tags,comments" }
+      responses:
+        "200":
+          description: Lista tasków
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [v2]
+      operationId: v2CreateTask
+      summary: Tworzy task w projekcie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskInput" }
+      responses:
+        "201":
+          description: Utworzony task
+          headers:
+            Location:
+              schema: { type: string, example: "/api/v2/tasks/1" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v2/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [v2]
+      operationId: v2GetTask
+      summary: Pojedynczy task
+      responses:
+        "200":
+          description: Task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [v2]
+      operationId: v2UpdateTask
+      summary: Aktualizuje task (np. zmiana statusu)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskPatchInput" }
+      responses:
+        "200":
+          description: Zaktualizowany task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [v2]
+      operationId: v2DeleteTask
+      summary: Usuwa task
+      responses:
+        "204": { description: "Usunięto, brak treści" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v2/tasks/{id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [v2]
+      operationId: v2ListTaskComments
+      summary: Komentarze do taska
+      responses:
+        "200":
+          description: Lista komentarzy
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Comment" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [v2]
+      operationId: v2CreateComment
+      summary: Dodaje komentarz do taska
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentInput" }
+      responses:
+        "201":
+          description: Utworzony komentarz
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Comment" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v2/tasks/{id}/tags:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [v2]
+      operationId: v2AttachTag
+      summary: Przypina tag do taska (idempotentne)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag_id]
+              properties:
+                tag_id: { type: integer }
+      responses:
+        "200":
+          description: Task z aktualną listą tagów
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v2/tasks/{id}/tags/{tagId}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - name: tagId
+        in: path
+        required: true
+        schema: { type: integer }
+    delete:
+      tags: [v2]
+      operationId: v2DetachTag
+      summary: Odpina tag od taska
+      responses:
+        "200":
+          description: Task z aktualną listą tagów
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------------
+  # v3 - Level 3 RMM (HATEOAS) - identyczne jak v2, plus _links
+  # ---------------------------------------------------------------------
+  /v3/projects:
+    get:
+      tags: [v3]
+      operationId: v3ListProjects
+      summary: Lista projektów z `_links`
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - name: sort
+          in: query
+          schema: { type: string, example: "-created_at" }
+        - name: expand
+          in: query
+          schema: { type: string, enum: [tasks] }
+      responses:
+        "200":
+          description: Strona wyników z linkami
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProjectV3" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+                  _links:
+                    type: object
+                    properties:
+                      self: { $ref: "#/components/schemas/Link" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+    post:
+      tags: [v3]
+      operationId: v3CreateProject
+      summary: Tworzy projekt, zwraca z `_links`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "201":
+          description: Utworzony projekt
+          headers:
+            Location:
+              schema: { type: string, example: "/api/v3/projects/1" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v3/projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [v3]
+      operationId: v3GetProject
+      summary: Projekt z `_links`
+      responses:
+        "200":
+          description: Projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [v3]
+      operationId: v3ReplaceProject
+      summary: Pełna aktualizacja projektu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "200":
+          description: Zaktualizowany projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    patch:
+      tags: [v3]
+      operationId: v3UpdateProject
+      summary: Częściowa aktualizacja projektu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectPatchInput" }
+      responses:
+        "200":
+          description: Zaktualizowany projekt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [v3]
+      operationId: v3DeleteProject
+      summary: Usuwa projekt
+      responses:
+        "204": { description: "Usunięto, brak treści" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v3/projects/{id}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [v3]
+      operationId: v3ListProjectTasks
+      summary: Taski projektu z `_links`
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/TaskStatus" }
+        - name: sort
+          in: query
+          schema: { type: string, example: "-title" }
+        - name: expand
+          in: query
+          schema: { type: string, example: "tags,comments" }
+      responses:
+        "200":
+          description: Lista tasków
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [v3]
+      operationId: v3CreateTask
+      summary: Tworzy task w projekcie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskInput" }
+      responses:
+        "201":
+          description: Utworzony task
+          headers:
+            Location:
+              schema: { type: string, example: "/api/v3/tasks/1" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v3/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [v3]
+      operationId: v3GetTask
+      summary: Task z `_links`
+      responses:
+        "200":
+          description: Task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [v3]
+      operationId: v3UpdateTask
+      summary: Aktualizuje task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskPatchInput" }
+      responses:
+        "200":
+          description: Zaktualizowany task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      tags: [v3]
+      operationId: v3DeleteTask
+      summary: Usuwa task
+      responses:
+        "204": { description: "Usunięto, brak treści" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v3/tasks/{id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [v3]
+      operationId: v3ListTaskComments
+      summary: Komentarze do taska z `_links`
+      responses:
+        "200":
+          description: Lista komentarzy
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CommentV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [v3]
+      operationId: v3CreateComment
+      summary: Dodaje komentarz do taska
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentInput" }
+      responses:
+        "201":
+          description: Utworzony komentarz
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommentV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /v3/tasks/{id}/tags:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [v3]
+      operationId: v3AttachTag
+      summary: Przypina tag do taska
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag_id]
+              properties:
+                tag_id: { type: integer }
+      responses:
+        "200":
+          description: Task z aktualną listą tagów i `_links`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v3/tasks/{id}/tags/{tagId}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+      - name: tagId
+        in: path
+        required: true
+        schema: { type: integer }
+    delete:
+      tags: [v3]
+      operationId: v3DetachTag
+      summary: Odpina tag od taska
+      responses:
+        "200":
+          description: Task z aktualną listą tagów i `_links`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskV3" }
+        "401": { $ref: "#/components/responses/MissingParticipantKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------------
+  # Admin
+  # ---------------------------------------------------------------------
+  /admin/participants:
+    get:
+      tags: [admin]
+      operationId: adminListParticipants
+      summary: Lista uczestników (monitoring)
+      security: [{ AdminKey: [] }]
+      responses:
+        "200":
+          description: Lista uczestników
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Participant" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/participants/{key}/reset:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [admin]
+      operationId: adminResetParticipant
+      summary: Reset danych konkretnego uczestnika (w jego imieniu)
+      security: [{ AdminKey: [] }]
+      responses:
+        "200":
+          description: Reset wykonany
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/logs:
+    get:
+      tags: [admin]
+      operationId: adminListLogs
+      summary: Ostatnie ~50 requestów (globalnie), najnowsze pierwsze
+      security: [{ AdminKey: [] }]
+      responses:
+        "200":
+          description: Log requestów
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RequestLog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+components:
+  securitySchemes:
+    ParticipantKey:
+      type: apiKey
+      in: header
+      name: X-Participant-Key
+      description: >
+        Dowolny slug wybrany przez uczestnika. Pierwszy request z nowym
+        kluczem auto-provisionuje dane demo (2 projekty, taski, komentarze,
+        tagi). Brak nagłówka → 401.
+    AdminKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+      description: "Alternatywnie: query param `?key=<ADMIN_KEY>`."
+
+  parameters:
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, default: 1, minimum: 1 }
+    PerPage:
+      name: perPage
+      in: query
+      schema: { type: integer, default: 10, maximum: 50 }
+
+  responses:
+    MissingParticipantKey:
+      description: Brak nagłówka X-Participant-Key
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, example: "Missing X-Participant-Key header" }
+    Unauthorized:
+      description: Brak lub błędny klucz admina
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string, example: "Unauthorized" }
+    NotFound:
+      description: Zasób nie istnieje lub należy do innego uczestnika
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/NotFoundBody" }
+    ValidationError:
+      description: Błąd walidacji
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ValidationErrorBody" }
+
+  schemas:
+    Project:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        participant_id: { type: integer }
+        name: { type: string, example: "Redesign strony głównej" }
+        description: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProjectInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: [string, "null"] }
+
+    ProjectPatchInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: [string, "null"] }
+
+    ProjectV3:
+      allOf:
+        - $ref: "#/components/schemas/Project"
+        - type: object
+          properties:
+            _links:
+              type: object
+              properties:
+                self: { $ref: "#/components/schemas/Link" }
+                tasks: { $ref: "#/components/schemas/Link" }
+
+    Task:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        participant_id: { type: integer }
+        project_id: { type: integer }
+        title: { type: string, example: "Przygotuj wireframe" }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        tags:
+          description: "Obecne tylko przy `?expand=tags`"
+          type: array
+          items: { $ref: "#/components/schemas/Tag" }
+        comments:
+          description: "Obecne tylko przy `?expand=comments`"
+          type: array
+          items: { $ref: "#/components/schemas/Comment" }
+
+    TaskStatus:
+      type: string
+      enum: [todo, doing, done]
+
+    TaskInput:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+
+    TaskPatchInput:
+      type: object
+      properties:
+        title: { type: string }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+
+    TaskV3:
+      allOf:
+        - $ref: "#/components/schemas/Task"
+        - type: object
+          properties:
+            _links:
+              type: object
+              properties:
+                self: { $ref: "#/components/schemas/Link" }
+                comments: { $ref: "#/components/schemas/Link" }
+
+    Comment:
+      type: object
+      properties:
+        id: { type: integer }
+        participant_id: { type: integer }
+        task_id: { type: integer }
+        body: { type: string }
+        author: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CommentInput:
+      type: object
+      required: [body, author]
+      properties:
+        body: { type: string }
+        author: { type: string }
+
+    CommentV3:
+      allOf:
+        - $ref: "#/components/schemas/Comment"
+        - type: object
+          properties:
+            _links:
+              type: object
+              properties:
+                self: { $ref: "#/components/schemas/Link" }
+
+    Tag:
+      type: object
+      properties:
+        id: { type: integer }
+        participant_id: { type: integer }
+        name: { type: string, example: bug }
+
+    Participant:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        request_count: { type: integer }
+
+    RequestLog:
+      type: object
+      properties:
+        id: { type: integer }
+        participant_key: { type: string }
+        method: { type: string, example: GET }
+        path: { type: string, example: "api/v2/projects" }
+        status_code: { type: integer, example: 200 }
+        created_at: { type: string, format: date-time }
+
+    Link:
+      type: object
+      properties:
+        href: { type: string, example: "/api/v3/projects/1" }
+
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        perPage: { type: integer, example: 10 }
+        total: { type: integer, example: 2 }
+
+    ValidationErrorBody:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: ValidationError }
+            message: { type: string, example: "The given data was invalid." }
+            details:
+              type: object
+              additionalProperties:
+                type: array
+                items: { type: string }
+
+    NotFoundBody:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: NotFound }
+            message: { type: string, example: "Resource not found." }
+            details: { type: array, items: {}, example: [] }
+
+    V0Envelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        data: {}
+        error: { type: string }
+
+    V0GetProjectsAction:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [getProjects] }
+
+    V0GetProjectAction:
+      type: object
+      required: [action, id]
+      properties:
+        action: { type: string, enum: [getProject] }
+        id: { type: integer }
+
+    V0CreateProjectAction:
+      type: object
+      required: [action, name]
+      properties:
+        action: { type: string, enum: [createProject] }
+        name: { type: string }
+        description: { type: string }
+
+    V0UpdateProjectAction:
+      type: object
+      required: [action, id]
+      properties:
+        action: { type: string, enum: [updateProject] }
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+
+    V0DeleteProjectAction:
+      type: object
+      required: [action, id]
+      properties:
+        action: { type: string, enum: [deleteProject] }
+        id: { type: integer }
+
+    V1Error:
+      type: object
+      properties:
+        error: { type: string, example: "Project not found: 999" }
